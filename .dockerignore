@@ -1,0 +1,40 @@
+# 构建上下文瘦身：只带源码和构建必需品
+node_modules
+.next
+out
+
+# 开发 / IDE
+.git
+.gitignore
+.idea
+.vscode
+.cursor
+*.swp
+
+# 日志 / 临时
+*.log
+npm-debug.log*
+.env.local
+.env.development
+.env.test
+
+# 文档 / Docker 自身
+README.md
+docs
+Dockerfile
+.dockerignore
+docker-compose*.yml
+nginx
+
+# 开发数据库
+prisma/dev.db
+prisma/dev.db-journal
+
+# Next.js 构建缓存
+tsconfig.tsbuildinfo
+
+# 上传目录在容器里用 volume 挂，不打进镜像
+public/uploads
+
+# Go 子后端，镜像里不需要
+backend

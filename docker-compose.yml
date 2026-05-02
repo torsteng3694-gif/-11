@@ -1,0 +1,107 @@
+# ============================================================
+# AI Hub · Docker Compose 生产编排
+# 部署到新服务器：
+#   1. cp .env.production.example .env   # 填真实值
+#   2. docker compose up -d --build
+#   3. docker compose exec web npx prisma migrate deploy
+#   4. docker compose exec web npx tsx prisma/seed.ts
+# ============================================================
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: aihub-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-ai_hub}
+      POSTGRES_USER: ${POSTGRES_USER:-aihub}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD 必须在 .env 里设置}
+    volumes:
+      - pg-data:/var/lib/postgresql/data
+    # 默认只在内部 docker 网络访问；不需要映射到宿主机
+    # 如果要本地连（psql / Navicat）再打开下面这行
+    # ports:
+    #   - "127.0.0.1:5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-aihub} -d ${POSTGRES_DB:-ai_hub}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - aihub-net
+
+  web:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: aihub-web:latest
+    container_name: aihub-web
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      # ---- 数据库：直接拼 Postgres 容器名 ----
+      DATABASE_URL: postgresql://${POSTGRES_USER:-aihub}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-ai_hub}?schema=public
+      # ---- 鉴权 ----
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET 必须在 .env 里设置}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-admin@ai-hub.local}
+      # ---- 是否 mock 上游 ----
+      MOCK_PROVIDERS: ${MOCK_PROVIDERS:-false}
+      # ---- ai6700 聚合上游 ----
+      UPSTREAM_BASE_URL: ${UPSTREAM_BASE_URL:-https://api.ai6700.com}
+      # ---- 参考图对外可达 URL ----
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-}
+      PUBLIC_IMAGE_HOST: ${PUBLIC_IMAGE_HOST:-}
+      SMMS_TOKEN: ${SMMS_TOKEN:-}
+      # ---- Cloudflare R2（保留占位，后面接入对象存储时用） ----
+      R2_ACCOUNT_ID: ${R2_ACCOUNT_ID:-}
+      R2_ACCESS_KEY_ID: ${R2_ACCESS_KEY_ID:-}
+      R2_SECRET_ACCESS_KEY: ${R2_SECRET_ACCESS_KEY:-}
+      R2_BUCKET: ${R2_BUCKET:-}
+      R2_PUBLIC_BASE_URL: ${R2_PUBLIC_BASE_URL:-}
+      # ---- 可选：星爷独立对话页 ----
+      XINGYE_BASE_URL: ${XINGYE_BASE_URL:-}
+      XINGYE_API_KEY: ${XINGYE_API_KEY:-}
+      XINGYE_MODEL: ${XINGYE_MODEL:-gpt-5.4}
+      # ---- 原生厂商 key（可空） ----
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      GOOGLE_API_KEY: ${GOOGLE_API_KEY:-}
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+    volumes:
+      # 用户上传文件持久化（未接 R2 时兜底用）
+      - uploads:/app/public/uploads
+    expose:
+      - "3000"
+    networks:
+      - aihub-net
+
+  nginx:
+    image: nginx:1.27-alpine
+    container_name: aihub-nginx
+    restart: unless-stopped
+    depends_on:
+      - web
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./nginx/conf.d:/etc/nginx/conf.d:ro
+      # 日后挂 Let's Encrypt 证书的地方（现在先留空目录）
+      - ./nginx/certs:/etc/nginx/certs:ro
+      # /uploads 走 nginx 直接出静态，绕过 Node
+      - uploads:/var/www/uploads:ro
+    networks:
+      - aihub-net
+
+volumes:
+  pg-data:
+    name: aihub-pg-data
+  uploads:
+    name: aihub-uploads
+
+networks:
+  aihub-net:
+    driver: bridge
